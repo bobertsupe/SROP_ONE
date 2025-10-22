@@ -1,19 +1,18 @@
-from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, Request, Form
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from motor.motor_asyncio import AsyncIOMotorClient
 
-app = FastAPI(title="Demo WebApp на FastAPI")
+# --- Инициализация приложения ---
+app = FastAPI(title="FastAPI + MongoDB WebApp")
 
-# Подключаем папку для HTML-шаблонов
 templates = Jinja2Templates(directory="templates")
 
-# Фейковые данные (например, как будто из базы)
-data_store = [
-    {"id": 1, "name": "Ноутбук", "price": 350000},
-    {"id": 2, "name": "Монитор", "price": 120000},
-    {"id": 3, "name": "Клавиатура", "price": 20000}
-]
+# --- Подключение к MongoDB ---
+MONGO_URL = "mongodb://host.docker.internal:27017"
+client = AsyncIOMotorClient(MONGO_URL)
+db = client["user_database"]
+collection = db["users"]
 
 
 # --- 1. Главная страница ---
@@ -27,26 +26,44 @@ async def home(request: Request):
 async def about(request: Request):
     info = {
         "developer": "Саид Азимов",
-        "project": "FastAPI WebApp",
-        "description": "Учебное веб-приложение для демонстрации маршрутов."
+        "project": "FastAPI + MongoDB WebApp",
+        "description": "Учебный проект с подключением к базе MongoDB."
     }
     return templates.TemplateResponse("about.html", {"request": request, "info": info})
 
 
-# --- 3. Страница с данными ---
-@app.get("/data", response_class=JSONResponse)
-async def get_data():
-    return data_store
+# --- 3. Получение всех пользователей ---
+@app.get("/users", response_class=HTMLResponse)
+async def list_users(request: Request):
+    users_cursor = collection.find({})
+    users = await users_cursor.to_list(length=100)
+    return templates.TemplateResponse("users.html", {"request": request, "users": users})
 
 
-# --- 4. Страница с формой для добавления данных ---
+# --- 4. Добавление пользователя ---
 @app.get("/add", response_class=HTMLResponse)
 async def add_form(request: Request):
     return templates.TemplateResponse("add.html", {"request": request})
 
 
 @app.post("/add", response_class=HTMLResponse)
-async def add_item(request: Request, name: str = Form(...), price: int = Form(...)):
-    new_item = {"id": len(data_store) + 1, "name": name, "price": price}
-    data_store.append(new_item)
-    return templates.TemplateResponse("success.html", {"request": request, "item": new_item})
+async def add_user(request: Request, name: str = Form(...), age: int = Form(...)):
+    new_user = {"name": name, "age": age}
+    await collection.insert_one(new_user)
+    return templates.TemplateResponse("success.html", {"request": request, "message": f"Пользователь {name} добавлен."})
+
+
+# --- 5. Удаление пользователя ---
+@app.get("/delete", response_class=HTMLResponse)
+async def delete_form(request: Request):
+    return templates.TemplateResponse("delete.html", {"request": request})
+
+
+@app.post("/delete", response_class=HTMLResponse)
+async def delete_user(request: Request, name: str = Form(...)):
+    result = await collection.delete_many({"name": name})
+    if result.deleted_count > 0:
+        msg = f"Удалено {result.deleted_count} пользователей с именем {name}."
+    else:
+        msg = f"Пользователь с именем {name} не найден."
+    return templates.TemplateResponse("success.html", {"request": request, "message": msg})
